@@ -169,6 +169,69 @@ Suppose you have a 3x2 cluster (3 partitions, 2 replicas each) running a distrib
 
 These unique names ensure no conflicts across nodes.
 
+[#_upload_timing_and_failures]
+== Upload Timing and Failures
+
+NOTE: The behavior described in this section applies to TigerGraph 4.2.7 and later.
+
+*When the Upload Happens*
+
+When a query writes to a `FILE` object with an `s3://` path, the output is uploaded to S3 while the query runs.
+Each S3 object is completed when the query finishes, and the query response is returned only after all of its S3 objects are complete.
+
+* An object appears at its S3 path only after the query finishes successfully.
+* A successful query returns the same response as in earlier versions.
+
+*When the Upload Fails*
+
+If the query cannot write its output to S3, it returns `"error": true` with error code `GSQL-5301`.
+The error message includes the bucket name, the object path, and the AWS error code.
+GSQL runtime errors keep their own error codes, so you can use the `code` field to tell an S3 write failure apart from a query error.
+
+Example
+
+[source,json]
+----
+{
+  "version": { ... },
+  "error": true,
+  "message": "Error: can not write to S3 bucket my-bucket, object out/f_hello.csv: AccessDenied ...",
+  "code": "GSQL-5301"
+}
+----
+
+The following table lists common causes of S3 write failures and the messages they return.
+
+[cols="2,3", options="header"]
+|===
+|Cause |Example message
+
+|Missing write permission for the access key or IAM role
+|`Error: can not write to S3 bucket <bucket>, object <path>: AccessDenied ...`
+
+|The bucket does not exist
+|`Error: can not get bucket region for bucket <bucket>: NoSuchBucket`
+
+|The access key is invalid
+|`Error: can not get bucket region for bucket <bucket>: InvalidAccessKeyId`
+
+|The role in `s3_assume_role` cannot be assumed
+|`Error: can not access S3, please check the credential setting <role_arn>: <STS error code>`
+
+|A network timeout or dropped connection during the upload
+|`Error: can not write to S3 bucket <bucket>, object <path>: <AWS error>`
+|===
+
+*Partial Files*
+
+* If a query fails for any reason, including an S3 error, a runtime error, a timeout, or an abort, the S3 uploads it started are cancelled.
+No partial object is left at the target path.
+* If a query writes to multiple S3 files and one of them fails while the files are being completed at the end of the query, files that were completed before the failure may remain in S3.
+* Graph updates made by the query are not rolled back when the S3 output fails.
+Rerun the query or clean up the affected data as needed.
+
+WARNING: In a distributed query, a failure to write S3 output on a worker node is not yet reported in the query response.
+
 == Troubleshoot Common Issues
 
 * *“Cannot determine target” error*: You didn’t set `s3_endpoint` for an S3-compatible system. Add it in session parameters or RESTPP headers.

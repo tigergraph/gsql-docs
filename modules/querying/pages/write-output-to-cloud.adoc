@@ -75,14 +75,15 @@ SET s3_endpoint = "http://<your-s3-host>"
 * `<RoleARN>`: Your IAM role's ARN (for example, `arn:aws:iam::123456789012:role/MyRole`).
 * `<your-s3-host>`: Your S3-compatible server URL, including `http://` or `https://` (for example, `http://192.168.99.1:8080` for Ceph).
 
-`s3_region` allows you to explicitly set the S3 bucket region. If `s3_region` is not set, the default region is `us-east-1`.
-If your S3 bucket is in a different region, set `s3_region` to match the bucket region. Otherwise, requests to the bucket may fail [v4.3+].
+`s3_region` allows you to explicitly set the S3 bucket region.
+If `s3_region` is not set, TigerGraph looks up the bucket region through `us-east-1`, or through the `s3_endpoint` endpoint if `s3_endpoint` is set.
+Set `s3_region` to your bucket's region if your TigerGraph nodes can't reach S3 in `us-east-1`, or if your credentials don't have the `s3:GetBucketLocation` permission. Otherwise, the bucket region lookup fails [v4.3+].
 
-When you use `s3_assume_role`, TigerGraph handles `s3_region` and `s3_endpoint` as follows [v4.3.1+]:
+When you use `s3_assume_role`, TigerGraph handles `s3_region` and `s3_endpoint` as follows [4.3.1+]:
 
 * If `s3_region` is set, TigerGraph uses that region for the bucket and for AWS Security Token Service (STS), and does not look up the bucket region.
 Set `s3_region` if your TigerGraph nodes can't reach S3 in `us-east-1`.
-* If `s3_region` is not set, TigerGraph looks up the bucket region through `us-east-1`.
+* If `s3_region` is not set, TigerGraph looks up the bucket region as described above, and the STS call uses the AWS SDK default region, which is normally the global endpoint `sts.amazonaws.com`.
 * `s3_endpoint` is used the same way as with an access key.
 
 .Example

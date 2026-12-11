@@ -199,6 +199,20 @@ When multiple cluster nodes write to the same S3 bucket, TigerGraph adds unique 
 * `GPE_0_0.worker.queryResults.csv`: Output from the worker node in partition 0, replica 0.
 * `GPE_0_1.coordinator.queryResults.csv`: Output from the coordinator node in partition 0, replica 1.
 
+[NOTE]
+====
+A distributed query that writes a `FILE` to S3 creates one file per GPE, named `GPE_<partition>_<replica>.<coordinator|worker>.<file_name>`.
+When you re-run the query, it replaces only the files written by the GPEs used in that run.
+Files written by GPEs that the re-run doesn't use stay in the folder.
+This can happen when the coordinator or a replica changes between runs, or after a cluster expand or shrink.
+
+If you read every `GPE_*` file in the folder, results from different runs can be mixed together.
+To avoid this, do one of the following before you re-run the query:
+
+* Delete the old `GPE_*` files for that output.
+* Write each run's output to a new folder.
+====
+
 == Example Scenario
 
 Suppose you have a 3x2 cluster (3 partitions, 2 replicas each) running a distributed query that writes to `s3://my-test-bucket/queryResults.csv`. For a Ceph bucket, you set the endpoint (for example, `http://192.168.99.1:8080`). The output files might include:

@@ -78,6 +78,7 @@ SET s3_endpoint = "http://<your-s3-host>"
 `s3_region` allows you to explicitly set the S3 bucket region.
 If `s3_region` is not set, TigerGraph looks up the bucket region through `us-east-1`, or through the `s3_endpoint` endpoint if `s3_endpoint` is set.
 Set `s3_region` to your bucket's region if your TigerGraph nodes can't reach S3 in `us-east-1`, or if your credentials don't have the `s3:GetBucketLocation` permission. Otherwise, the bucket region lookup fails [v4.3+].
+If you set `s3_endpoint`, also set `s3_region`. Otherwise, the request fails with an `AuthorizationHeaderMalformed` error.
 
 When you use `s3_assume_role`, TigerGraph handles `s3_region` and `s3_endpoint` as follows [4.3.1+]:
 
@@ -85,7 +86,6 @@ When you use `s3_assume_role`, TigerGraph handles `s3_region` and `s3_endpoint` 
 Set `s3_region` if your TigerGraph nodes can't reach S3 in `us-east-1`.
 * If `s3_region` is not set, TigerGraph looks up the bucket region as described above, and the STS call uses the AWS SDK default region, which is normally the global endpoint `sts.amazonaws.com`.
 * `s3_endpoint` is used the same way as with an access key.
-* If you set `s3_endpoint`, also set `s3_region`. Otherwise, the request fails with an `AuthorizationHeaderMalformed` error.
 
 .Example
 [source,gsql]
@@ -415,8 +415,10 @@ Error: invalid S3ProxyFile, <reason>
 A proxy setting is not valid in these cases:
 
 * The proxy URL uses an unsupported scheme, such as `socks5://`.
+* The proxy URL is malformed, for example, it has no host, has an invalid port, contains whitespace, or contains an `@` in the user name or password that isn't percent-encoded.
 * `S3Proxy` contains a user name or password.
-* The proxy file is missing, can't be read, or can be read by other users.
+* The proxy file is missing, isn't a regular file, can't be read, or can be read by other users.
+* The proxy file is larger than 4096 bytes.
 * Both `S3Proxy` and `S3ProxyFile` are set.
 
 For details, see xref:#_troubleshoot_common_issues[Troubleshoot Common Issues].
@@ -448,6 +450,6 @@ These unique names ensure no conflicts across nodes.
 * *“Cannot determine target” error*: You didn’t set `s3_endpoint` for an S3-compatible system. Add it in session parameters or RESTPP headers.
 * *Connection fails on Ceph, MinIO, or Wasabi*: Verify the endpoint URL includes `http://` or `https://`. Check your bucket permissions and credentials.
 * *S3 bucket connection error*: If the query fails to connect to the S3 bucket, refer to error code `GSQL-5301`.
-* *Region-related errors*: The system infers the region from the endpoint, so no separate region setting is needed. If errors persist, confirm the endpoint is correct.
+* *Region-related errors*: When you set `s3_endpoint`, also set `s3_region` to the bucket's region. Without it, TigerGraph signs requests for `us-east-1`, and an endpoint in another region rejects them with `AuthorizationHeaderMalformed`.
 * *Credential error when using a proxy*: A wrong proxy password or an unreachable proxy is reported as a credential error, not as a proxy error. If you use a proxy, check `S3Proxy` or the file that `S3ProxyFile` points to before you check your S3 credentials.
 * *Backup vs. query output*: Backup features support more S3 options, like endpoint. If queries fail, test your bucket with a backup to validate settings.

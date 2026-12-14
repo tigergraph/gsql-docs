@@ -75,8 +75,30 @@ SET s3_endpoint = "http://<your-s3-host>"
 * `<RoleARN>`: Your IAM role's ARN (for example, `arn:aws:iam::123456789012:role/MyRole`).
 * `<your-s3-host>`: Your S3-compatible server URL, including `http://` or `https://` (for example, `http://192.168.99.1:8080` for Ceph).
 
-`s3_region` allows you to explicitly set the S3 bucket region. If `s3_region` is not set, the default region is `us-east-1`.
-If your S3 bucket is in a different region, set `s3_region` to match the bucket region. Otherwise, requests to the bucket may fail [v4.3+].
+`s3_region` allows you to explicitly set the S3 bucket region.
+If `s3_region` is not set, TigerGraph looks up the bucket region through `us-east-1`, or through the `s3_endpoint` endpoint if `s3_endpoint` is set.
+Set `s3_region` to your bucket's region if your TigerGraph nodes can't reach S3 in `us-east-1`, or if your credentials don't have the `s3:GetBucketLocation` permission. Otherwise, the bucket region lookup fails [v4.3+].
+If you set `s3_endpoint`, also set `s3_region`. Otherwise, the request fails with an `AuthorizationHeaderMalformed` error.
+
+When you use `s3_assume_role`, TigerGraph handles `s3_region` and `s3_endpoint` as follows [4.3.1+]:
+
+* If `s3_region` is set, TigerGraph uses that region for the bucket and for AWS Security Token Service (STS), and does not look up the bucket region.
+Set `s3_region` if your TigerGraph nodes can't reach S3 in `us-east-1`.
+* If `s3_region` is not set, TigerGraph looks up the bucket region as described above, and the STS call uses the AWS SDK default region, which is normally the global endpoint `sts.amazonaws.com`.
+* `s3_endpoint` is used the same way as with an access key.
+
+.Example
+[source,gsql]
+----
+SET s3_assume_role = "arn:aws:iam::123456789012:role/MyRole"
+SET s3_region = "us-west-2"
+----
+
+[NOTE]
+====
+In 4.3.0, `s3_region` and `s3_endpoint` are ignored when you use `s3_assume_role`.
+If your TigerGraph nodes can't reach S3 in `us-east-1`, upgrade to 4.3.1 or later, or use an access key and secret access key with `s3_region`.
+====
 
 [NOTE]
 ====
@@ -123,6 +145,9 @@ curl -X GET \
 * `<graph-name>`: Your graph name (for example, `ldbc_snb`).
 * `<query-name>`: Your query name (for example, `key_test`).
 * `<s3-path>`: The S3 path (for example, `s3://my-test-bucket/param_hello_distributedgpr.txt`).
+
+When you use the `GSQL-S3AssumeRole` header, the `GSQL-S3Region` and `GSQL-S3Endpoint` headers work the same way as `s3_region` and `s3_endpoint` with `s3_assume_role` [v4.3.1+].
+For details, see xref:#_use_gsql_session_parameters[Use GSQL Session Parameters].
 
 .Example
 [source,bash]
@@ -185,6 +210,218 @@ gsql -g ldbc_snb "set query_timeout=7200000
                   set s3_endpoint = \"http://192.168.99.1:8080\"
                   run query gsql_test(\"s3://my-test-bucket-1749720243/param_hello_distributedgpr.txt\")"
 ----
+
+== Use an HTTP Proxy
+
+If your TigerGraph nodes reach AWS only through an HTTP proxy, set the proxy for S3 query output in the GPE environment [v4.3.1+].
+The standard proxy environment variables, such as `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY`, are not used for S3 query output.
+Only `S3Proxy`, `S3ProxyFile`, and `S3NoProxy` are read.
+
+The proxy is used for both S3 and AWS STS (the `s3_assume_role` call), whether you authenticate with an access key or a role.
+It is also used when `s3_endpoint` is set, so if you use an S3-compatible store on your local network, such as Ceph or MinIO, add its host to `S3NoProxy`.
+
+`S3NoProxy` entries match by domain suffix, the same way as curl's `NO_PROXY` list.
+For example, `example.com` matches `example.com` and `s3.example.com`.
+
+[cols="1,2,2", options="header"]
+|===
+|Setting |Value |Default
+
+|`S3Proxy`
+|`+[http://\|https://]host[:port]+`, without a user name or password
+|No proxy. The scheme defaults to `http`. The port defaults to `80` for `http` and `443` for `https`.
+
+|`S3ProxyFile`
+|Path to a file that contains the full proxy URL, `+[http://\|https://][user[:password]@]host[:port]+`, on one line.
+Use it instead of `S3Proxy` when the proxy requires a user name and password.
+|Not set
+
+|`S3NoProxy`
+|Comma-separated list of hosts that skip the proxy
+|Empty
+|===
+
+* Set either `S3Proxy` or `S3ProxyFile`, not both.
+* With an `https://` proxy, TigerGraph checks the proxy's certificate against the same CA bundle that it uses for S3.
+
+[WARNING]
+====
+Don't set `HTTPS_PROXY` or `HTTP_PROXY` in `GPE.BasicConfig.Env`.
+GPE then sends its traffic between nodes through the proxy, and GPE doesn't come online unless `NO_PROXY` lists every node.
+====
+
+[NOTE]
+====
+On Amazon EKS with IAM Roles for Service Accounts (IRSA), the credentials lookup does not go through the proxy.
+====
+
+=== Use a Proxy Without Authentication
+
+. Open your terminal.
+. Get the current value of `GPE.BasicConfig.Env`:
++
+[source,bash]
+----
+gadmin config get GPE.BasicConfig.Env
+----
+. Add `S3Proxy` and `S3NoProxy` after the existing entries, then apply the change and restart GPE:
++
+[source,bash]
+----
+gadmin config set GPE.BasicConfig.Env '<existing-entries>S3Proxy=<proxy-url>;S3NoProxy=<no-proxy-hosts>;'
+gadmin config apply -y
+gadmin restart gpe -y
+----
+. Replace the placeholders:
+* `<existing-entries>`: The current value of `GPE.BasicConfig.Env`. Keep all existing entries, and make sure the value ends with a semicolon (`;`) before you add the new entries.
+* `<proxy-url>`: Your proxy URL, without a user name or password (for example, `http://proxy.example.com:3128`).
+* `<no-proxy-hosts>`: Hosts that skip the proxy (for example, `169.254.169.254,localhost`).
+
+.Example
+[source,bash]
+----
+gadmin config set GPE.BasicConfig.Env '<existing-entries>S3Proxy=http://proxy.example.com:3128;S3NoProxy=169.254.169.254,localhost;'
+gadmin config apply -y
+gadmin restart gpe -y
+----
+
+=== Use a Proxy That Requires a User Name and Password
+
+Don't put the proxy password in `GPE.BasicConfig.Env`.
+`gadmin config set` writes that value in plain text to the controller, executor, and gadmin audit logs on every node, and `S3Proxy` rejects a URL that contains a user name or password.
+Instead, put the proxy URL in a file on every node and set `S3ProxyFile` to the path of that file.
+
+The proxy file must meet these requirements:
+
+* It is a regular file owned by the user that runs TigerGraph.
+* It has owner-only permissions (`chmod 600`).
+* It is at most 4096 bytes.
+* Reserved characters in the user name and password are percent-encoded (for example, `@` as `%40` and `/` as `%2F`).
+
+. On one node, as the user that runs TigerGraph, create the proxy URL file:
++
+[source,bash]
+----
+umask 077
+read -rs PROXY_PASS
+printf 'http://<proxy-user>:%s@<proxy-host>:<proxy-port>\n' "$PROXY_PASS" > <proxy-file>
+unset PROXY_PASS
+----
++
+At the `read` prompt, type the percent-encoded password and press Enter.
+This keeps the password out of your shell history.
+. Copy the file to every node and set its permissions:
++
+[source,bash]
+----
+gscp all <proxy-file> <proxy-file-directory>
+grun all "chmod 600 <proxy-file> && ls -l <proxy-file>"
+----
++
+On each node, the output shows `-rw-------` and the user that runs TigerGraph as the owner.
+. Get the current value of `GPE.BasicConfig.Env`:
++
+[source,bash]
+----
+gadmin config get GPE.BasicConfig.Env
+----
+. Add `S3ProxyFile` and `S3NoProxy` after the existing entries, then apply the change and restart GPE:
++
+[source,bash]
+----
+gadmin config set GPE.BasicConfig.Env '<existing-entries>S3ProxyFile=<proxy-file>;S3NoProxy=<no-proxy-hosts>;'
+gadmin config apply -y
+gadmin restart gpe -y
+----
+. Replace the placeholders:
+* `<proxy-user>`: The proxy user name, percent-encoded if needed.
+* `<proxy-host>` and `<proxy-port>`: The proxy host and port (for example, `proxy.example.com` and `3128`).
+* `<proxy-file>`: The full path of the proxy URL file (for example, `/home/tigergraph/s3-proxy-url`).
+* `<proxy-file-directory>`: The directory of the proxy URL file (for example, `/home/tigergraph/`).
+* `<existing-entries>`: The current value of `GPE.BasicConfig.Env`. Keep all existing entries, and make sure the value ends with a semicolon (`;`) before you add the new entries.
+* `<no-proxy-hosts>`: Hosts that skip the proxy (for example, `169.254.169.254,localhost`).
+
+=== Example: Use an Authenticated Proxy with `s3_assume_role`
+
+A 3-node cluster reaches AWS only through `proxy.corp.example.com:3128`, which requires the user `svc-tg` with the password `Pa@ss/1`.
+Query output goes to a bucket in `us-west-2`, and TigerGraph authenticates with a role.
+
+. On `m1`, as the user that runs TigerGraph, create the proxy URL file.
+Percent-encode the password: `Pa@ss/1` becomes `Pa%40ss%2F1`.
++
+[source,bash]
+----
+umask 077
+read -rs PROXY_PASS   # type Pa%40ss%2F1 and press Enter
+printf 'http://svc-tg:%s@proxy.corp.example.com:3128\n' "$PROXY_PASS" > /home/tigergraph/s3-proxy-url
+unset PROXY_PASS
+----
+. Copy the file to every node and check the permissions:
++
+[source,bash]
+----
+gscp all /home/tigergraph/s3-proxy-url /home/tigergraph/
+grun all "chmod 600 /home/tigergraph/s3-proxy-url && ls -l /home/tigergraph/s3-proxy-url"
+# -rw------- 1 tigergraph tigergraph ... /home/tigergraph/s3-proxy-url   (on each node)
+----
+. Add the settings to the existing GPE environment.
+Use single quotes so that the shell doesn't expand `$LD_PRELOAD`:
++
+[source,bash]
+----
+gadmin config get GPE.BasicConfig.Env
+# LD_PRELOAD=$LD_PRELOAD; LD_LIBRARY_PATH=$LD_LIBRARY_PATH; CPUPROFILE=/tmp/tg_cpu_profiler; CPUPROFILESIGNAL=12; MALLOC_CONF=prof:true,prof_active:false
+gadmin config set GPE.BasicConfig.Env 'LD_PRELOAD=$LD_PRELOAD; LD_LIBRARY_PATH=$LD_LIBRARY_PATH; CPUPROFILE=/tmp/tg_cpu_profiler; CPUPROFILESIGNAL=12; MALLOC_CONF=prof:true,prof_active:false; S3ProxyFile=/home/tigergraph/s3-proxy-url; S3NoProxy=169.254.169.254,localhost;'
+gadmin config apply -y
+gadmin restart gpe -y
+----
+. Write query output to S3 through the role:
++
+[source,gsql]
+----
+CREATE QUERY export_hello() FOR GRAPH <graph-name> {
+  FILE f ("s3://my-bucket/exports/hello.txt");
+  f.println("hello");
+}
+INSTALL QUERY export_hello
+
+SET s3_assume_role = "arn:aws:iam::123456789012:role/MyRole"
+SET s3_region = "us-west-2"
+RUN QUERY export_hello()
+----
++
+To run the same query through RESTPP:
++
+[source,bash]
+----
+curl -H "Authorization: Bearer $TOKEN" \
+     -H "GSQL-S3AssumeRole: arn:aws:iam::123456789012:role/MyRole" \
+     -H "GSQL-S3Region: us-west-2" \
+     "http://localhost:14240/restpp/query/<graph-name>/export_hello"
+----
+
+GPE sends its requests to AWS STS and to S3 in `us-west-2` through the proxy, and doesn't look up the bucket region in `us-east-1`.
+If the proxy file can be read by other users, the query fails with `invalid S3ProxyFile, proxy URL file must be a regular file with owner-only permissions`.
+
+=== Invalid Proxy Settings
+
+If a proxy setting is not valid, queries that write to S3 fail with error code `GSQL-5301` and one of the following messages:
+
+----
+Error: invalid S3Proxy, <reason>
+Error: invalid S3ProxyFile, <reason>
+----
+
+A proxy setting is not valid in these cases:
+
+* The proxy URL uses an unsupported scheme, such as `socks5://`.
+* The proxy URL is malformed, for example, it has no host, has an invalid port, contains whitespace, or contains an `@` in the user name or password that isn't percent-encoded.
+* `S3Proxy` contains a user name or password.
+* The proxy file is missing, isn't a regular file, can't be read, or can be read by other users.
+* The proxy file is larger than 4096 bytes.
+* Both `S3Proxy` and `S3ProxyFile` are set.
+
+For details, see xref:#_troubleshoot_common_issues[Troubleshoot Common Issues].
 
 == Prevent File Path Conflicts
 
@@ -297,5 +534,6 @@ The number of `GPE_<partition>_<replica>.worker.<file_name>` files listed should
 * *“Cannot determine target” error*: You didn’t set `s3_endpoint` for an S3-compatible system. Add it in session parameters or RESTPP headers.
 * *Connection fails on Ceph, MinIO, or Wasabi*: Verify the endpoint URL includes `http://` or `https://`. Check your bucket permissions and credentials.
 * *S3 bucket connection error*: If the query fails to connect to the S3 bucket, refer to error code `GSQL-5301`.
-* *Region-related errors*: The system infers the region from the endpoint, so no separate region setting is needed. If errors persist, confirm the endpoint is correct.
+* *Region-related errors*: When you set `s3_endpoint`, also set `s3_region` to the bucket's region. Without it, TigerGraph signs requests for `us-east-1`, and an endpoint in another region rejects them with `AuthorizationHeaderMalformed`.
+* *Credential error when using a proxy*: A wrong proxy password or an unreachable proxy is reported as a credential error, not as a proxy error. If you use a proxy, check `S3Proxy` or the file that `S3ProxyFile` points to before you check your S3 credentials.
 * *Backup vs. query output*: Backup features support more S3 options, like endpoint. If queries fail, test your bucket with a backup to validate settings.
